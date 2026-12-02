@@ -1,0 +1,11 @@
+# личные данные и ключи — никогда не публикуются
+raw/
+КЛЮЧ_API.txt
+ПАРОЛЬ_САЙТА.txt
+ДОСТУП_GETCOURSE.txt
+site/mail.enc.json
+site/mail.plain.json
+ЗАПУСК.command
+__pycache__/
+.DS_Store
+*.log
