@@ -8,22 +8,35 @@ from datetime import datetime
 
 from build import HERE, classify, encrypt
 
-TRANSPORT = {"Эл. адрес": "mail", "Telegram": "tg", "MAX": "max", "ВКонтакте": "vk", "Vkontakte": "vk"}
-MAIL_DOMAIN = "vladimirosipov-online.ru"  # домен, с которого GetCourse отправляет письма
+TRANSPORT = {"Эл. адрес": "mail", "Telegram": "tg", "MAX": "max", "ВКонтакте": "vk", "Vkontakte": "vk", "SMS": "sms"}
+MAIL_DOMAIN = "mama-logoped.ru"  # домен, с которого GetCourse отправляет письма
 CLUB_RE = re.compile(r"(?!x)x")  # клуба нет
 
 
+MEDIUM = {"tg": "tg", "telegram": "tg", "bot": "tg", "email": "mail", "mail": "mail", "letter": "mail", "sms": "sms",
+          "max": "max", "maх": "max", "vk": "vk", "senler": "vk"}
+
+
 def mailing_channel(src, medium, content):
-    """Канал рассылки по меткам заказа; None — заказ пришёл не из рассылки (посты в каналах, реклама, сайты)."""
-    src, medium, content = src.lower(), medium.lower(), content.lower()
-    if src.startswith(("tgkanal", "maxkanal")) or medium == "social" or src == "social":
-        return None
-    if re.match(r"(tg|bot)_(ao|vo)$", src) or re.match(r"(tg|bot)_(ao|vo)$", content) or src == "tg" or medium == "tg":
-        return "tg"
-    if re.match(r"max_(ao|vo)$", src) or re.match(r"max_(ao|vo)$", content) or medium == "max":
-        return "max"
-    if src.startswith("mail_") or src in ("mail", "email") or "email" in medium or medium == "letter" \
-            or src in ("e.mail.ru", "mail.rambler.ru", "mail.yandex.ru", "e.mail.yandex.ru"):
+    """Канал рассылки по меткам заказа мама-логопеда; None — не рассылка GetCourse.
+
+    utm_source=baza — массовые рассылки, voronka — автоворонки; канал — в utm_medium.
+    kanal / close / students / salebot / posev / reklama — посты в каналах, чаты, боты и реклама.
+    """
+    src, medium = src.lower().strip(), medium.lower().strip()
+    if src in ("baza", "voronka"):
+        if medium in MEDIUM:
+            return MEDIUM[medium]
+        # max_bot, tg_bot, vk_senler, av_sdvg_email…: канал — часть метки
+        for part in re.split(r"[_.-]", medium):
+            if part in MEDIUM:
+                return MEDIUM[part]
+        if re.match(r"sms\d", content.lower().strip()):  # автоворонка СЗР: sms1_1, sms2_1…
+            return "sms"
+        return "other"
+    if src == "sms":
+        return "sms"
+    if src in ("email", "mail") or src in ("e.mail.ru", "mail.rambler.ru", "mail.yandex.ru", "e.mail.yandex.ru"):
         return "mail"
     return None
 
@@ -71,10 +84,12 @@ def revenue(now):
         return None  # нет выгрузки заказов — раздел работает без денег
     with open(path, encoding="utf-8") as f:
         raw = json.load(f)
-    ix = {k: i for i, k in enumerate(raw["fields"])}
+    ix, ix2 = {}, {}
+    for i, k in enumerate(raw["fields"]):
+        (ix2 if k in ix else ix).setdefault(k, i)  # utm_* встречаются дважды: метки заказа, затем визита
 
     def val(r, *keys):
-        return next((r[ix[k]] for k in keys if k in ix and r[ix[k]]), "")
+        return next((r[d[k]] for d in (ix, ix2) for k in keys if k in d and r[d[k]]), "")
 
     rows = defaultdict(lambda: [0, 0, 0.0, 0, 0.0])  # (день, канал, кампания) → заказов, оплат, ₽, оплат клуба, ₽ клуба
     for r in raw["items"]:
@@ -83,8 +98,13 @@ def revenue(now):
         if not ch:
             continue
         created = datetime.strptime(r[ix["Дата создания"]], "%Y-%m-%d %H:%M:%S")
+        letter_day = ""
         term = re.match(r"(\d{1,2})\.(\d{1,2})\.(\d{4})$", val(r, "deal_utm_term", "utm_term").strip())
-        letter_day = f"{term.group(3)}-{int(term.group(2)):02d}-{int(term.group(1)):02d}" if term else ""
+        short = re.search(r"(?:^|[a-z_])(\d{1,2})\.(\d{1,2})$", val(r, "deal_utm_content", "utm_content").strip().lower())
+        if term:
+            letter_day = f"{term.group(3)}-{int(term.group(2)):02d}-{int(term.group(1)):02d}"
+        elif short and 1 <= int(short.group(2)) <= 12 and 1 <= int(short.group(1)) <= 31:
+            letter_day = f"{created.year}-{int(short.group(2)):02d}-{int(short.group(1)):02d}"
         # дата в метке — день письма; если её нет или она позже заказа, берём день заказа
         day = letter_day if letter_day and letter_day <= created.strftime("%Y-%m-%d") else created.strftime("%Y-%m-%d")
         if day < "2026-01-01":

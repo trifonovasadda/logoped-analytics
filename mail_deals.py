@@ -24,6 +24,15 @@ def quarters(today):
         d = end + timedelta(days=1)
 
 
+def occurrences(fields):
+    seen = {}
+    out = []
+    for k in fields:
+        seen[k] = seen.get(k, 0) + 1
+        out.append((k, seen[k]))
+    return out
+
+
 def main():
     today = date.today()
     parts = []
@@ -43,8 +52,13 @@ def main():
             part = json.load(f)
         if merged is None:
             merged = {"fields": part["fields"], "items": []}
-        ix = [part["fields"].index(k) if k in part["fields"] else None for k in merged["fields"]]
-        merged["items"] += [[r[i] if i is not None else "" for i in ix] for r in part["items"]]
+        if part["fields"] == merged["fields"]:  # поля utm_* повторяются, поэтому сопоставляем по позиции
+            merged["items"] += part["items"]
+        else:
+            # utm_* повторяются: сопоставляем по паре (имя, номер повтора)
+            pos = {key: i for i, key in enumerate(occurrences(part["fields"]))}
+            ix = [pos.get(key) for key in occurrences(merged["fields"])]
+            merged["items"] += [[r[i] if i is not None else "" for i in ix] for r in part["items"]]
     with open(os.path.join(RAW, "mail_deals.json"), "w", encoding="utf-8") as f:
         json.dump(merged, f, ensure_ascii=False)
     print(f"Готово: {len(merged['items'])} заказов → raw/mail_deals.json")
